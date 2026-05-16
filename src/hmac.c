@@ -5,27 +5,10 @@
 #include "../SHA-256/src/sha-256.h"
 #include <stdio.h>
 
-/** In binary 0110110 */
 #define IPAD_BRICK 0x36
-/** In binary 1011100 */
 #define OPAD_BRICK 0x5C
 
-/**
- * @brief Function pointer to a generic hash function
- *
- * @param msg The message expressed in uint8_t
- * @param msg_size The length of the message
- * @param dgst The digest
- */
-typedef int (*hash_function)(const uint8_t *msg, size_t msg_size, uint8_t *dgst);
-
-/**
- * @brief A record that represents an algorithm.
- *
- * @param hash_f is the hashing function associated
- * @param blk_size the size of the processed block
- * @param dgst_len the size of the digest
- */
+typedef int (*hash_function)(const uint8_t *msg, size_t msg_len, uint8_t *dgst);
 typedef struct hash_data
 {
     hash_function hash_f;
@@ -34,11 +17,7 @@ typedef struct hash_data
 } Hash;
 
 /**
- * @brief Array of Hash algorithms.
- *
  * This contains the supported algoritms.
- *
- * @note Every element is a Hash struct
  */
 static const Hash Hashes[] = {
     {.hash_f = sha256,
@@ -97,6 +76,7 @@ static uint8_t *get_K_1(Algorithm alg, const uint8_t *K, const size_t key_len)
  * @brief Get the pad value for the current hash function, with a specific brick
  *
  * @param blk_size The size of the block
+ * @param brick the specific bits sequence for this pad (example: IPAD_BRICK, OPAD_BRICK...)
  *
  */
 static uint8_t *get_pad(size_t blk_size, uint8_t brick)
@@ -106,23 +86,48 @@ static uint8_t *get_pad(size_t blk_size, uint8_t brick)
     if (!pad)
         return NULL;
 
-    for (size_t i = 0; i < blk_size; i++)
-        pad[i] = brick;
-    
+    memset(pad, brick, blk_size);
 
     return pad;
 }
 
-uint8_t *get_inner_hash(Algorithm alg, uint8_t *inner_hash)
+/**
+ * @brief Hash routine for inner hash and outer hash
+ *
+ * @param alg Algorithm name enum
+ * @param K_1 the edited key
+ * @param msg The message
+ * @param msg_len The Message size
+ * @param pad_brick the type of padding
+ */
+static uint8_t *hash_routine(Algorithm alg, const uint8_t *K_1, const uint8_t *msg, size_t msg_len, uint8_t pad_brick)
 {
-    hash_function hash_f = Hashes[alg].hash_f;
     size_t blk_size = Hashes[alg].blk_size;
-    size_t dgst_len = Hashes[alg].dgst_len;
 
-    uint8_t *ipad = get_pad(blk_size, IPAD_BRICK);
+    uint8_t *pad = get_pad(blk_size, pad_brick);
 
-    free(ipad);
+    if (!pad)
+        return NULL;
+
+    uint8_t dgst = malloc(Hashes[alg].dgst_len);
+
+    if (!dgst)
+    {
+        free(pad);
+        return NULL;
+    }
+
+    if (Hashes[alg].hash_f(msg, msg_len, dgst))
+    {
+        free(pad);
+        free(dgst);
+        return NULL;
+    }
+
+    free(pad);
+    return dgst;
 }
+
 /**
  * @brief Hmac algorithm
  *
@@ -134,8 +139,7 @@ uint8_t *get_inner_hash(Algorithm alg, uint8_t *inner_hash)
  * @return 0 if it's all ok, -1 if an error occurs
  *
  */
-
-int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t *msg)
+int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t *msg, const size_t msg_len, uint8_t *dgst)
 {
     hash_function hash_f = Hashes[alg].hash_f;
     size_t blk_size = Hashes[alg].blk_size;
@@ -146,9 +150,37 @@ int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t 
     if (!K_1)
         return -1;
 
-    uint8_t *inner_hash = NULL;
+    /**
+     * Inner Hash:
+     *
+     * hash((K1 XOR ipad) || msg)
+     */
+
+    uint8_t *inn_hash = hash_routine(alg, K_1, msg, msg_len, IPAD_BRICK);
+
+    if (!inn_hash)
+    {
+        free(K_1);
+        return -1;
+    }
+
+    /**
+     * Outer Hash:
+     *
+     * hash((K1 XOR opad) || inner_hash)
+     */
+    uint8_t *out_hash = hash_routine(alg, K_1, inn_hash, msg_len, OPAD_BRICK);
+
+    if (!out_hash)
+    {
+        free(K_1);
+        free(inn_hash);
+        return -1;
+    }
 
     free(K_1);
+    free(inn_hash);
+    free(out_hash);
 
     return 0;
 }
