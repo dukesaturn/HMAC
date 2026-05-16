@@ -1,0 +1,3 @@
+[submodule "SHA-256"]
+	path = SHA-256
+	url = https://github.com/dukesaturn/SHA-256
