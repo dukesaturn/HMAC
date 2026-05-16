@@ -4,10 +4,11 @@
 #include <string.h>
 #include "../SHA-256/src/sha-256.h"
 #include <stdio.h>
+
 /** In binary 0110110 */
-#define IPAD 0x36
+#define IPAD_BRICK 0x36
 /** In binary 1011100 */
-#define OPAD 0x5C
+#define OPAD_BRICK 0x5C
 
 /**
  * @brief Function pointer to a generic hash function
@@ -54,12 +55,16 @@ static const Hash Hashes[] = {
  * K′ = H(K) + padding with zeros untile j bit, if ∣K∣ > j bit.
  * ```
  *
- * @return 0 if it's ok, -1 is an error occurs
+ * @return The pointer if everything it's ok, otherwise NULL
  */
-static int get_K_1(Algorithm alg, const uint8_t *K, const size_t key_len, uint8_t *K_1)
+static uint8_t *get_K_1(Algorithm alg, const uint8_t *K, const size_t key_len)
 {
     const size_t blk_size = Hashes[alg].blk_size;
     const size_t dgst_len = Hashes[alg].dgst_len;
+    uint8_t *K_1 = malloc(blk_size);
+
+    if (!K_1)
+        return NULL;
 
     memset(K_1, 0, blk_size);
 
@@ -69,21 +74,55 @@ static int get_K_1(Algorithm alg, const uint8_t *K, const size_t key_len, uint8_
     {
         uint8_t *digest = malloc(dgst_len);
         if (!digest)
-            return -1;
+        {
+            free(K_1);
+            return NULL;
+        }
 
         if (Hashes[alg].hash_f(K, key_len, digest))
         {
+            free(K_1);
             free(digest);
-            return -1;
+            return NULL;
         }
 
         memcpy(K_1, digest, dgst_len);
         free(digest);
     }
 
-    return 0;
+    return K_1;
 }
 
+/**
+ * @brief Get the pad value for the current hash function, with a specific brick
+ *
+ * @param blk_size The size of the block
+ *
+ */
+static uint8_t *get_pad(size_t blk_size, uint8_t brick)
+{
+    uint8_t *pad = malloc(blk_size);
+
+    if (!pad)
+        return NULL;
+
+    for (size_t i = 0; i < blk_size; i++)
+        pad[i] = brick;
+    
+
+    return pad;
+}
+
+uint8_t *get_inner_hash(Algorithm alg, uint8_t *inner_hash)
+{
+    hash_function hash_f = Hashes[alg].hash_f;
+    size_t blk_size = Hashes[alg].blk_size;
+    size_t dgst_len = Hashes[alg].dgst_len;
+
+    uint8_t *ipad = get_pad(blk_size, IPAD_BRICK);
+
+    free(ipad);
+}
 /**
  * @brief Hmac algorithm
  *
@@ -95,17 +134,19 @@ static int get_K_1(Algorithm alg, const uint8_t *K, const size_t key_len, uint8_
  * @return 0 if it's all ok, -1 if an error occurs
  *
  */
+
 int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t *msg)
 {
-    uint8_t *K_1 = malloc(Hashes[alg].blk_size);
+    hash_function hash_f = Hashes[alg].hash_f;
+    size_t blk_size = Hashes[alg].blk_size;
+    size_t dgst_len = Hashes[alg].dgst_len;
+
+    uint8_t *K_1 = get_K_1(alg, key, key_len);
 
     if (!K_1)
         return -1;
 
-    if (get_K_1(alg, key, key_len, K_1))
-    {
-        return -1;
-    }
+    uint8_t *inner_hash = NULL;
 
     free(K_1);
 
