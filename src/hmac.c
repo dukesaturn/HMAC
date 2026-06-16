@@ -91,6 +91,16 @@ static uint8_t *get_pad(size_t blk_size, uint8_t brick)
     return pad;
 }
 
+static void array_xor(uint8_t *src, uint8_t *dest, size_t len)
+{
+    size_t i = 0;
+    while (i < len)
+    {
+        dest[i] = (src[i]) ^ (dest[i]);
+        i++;
+    }
+}
+
 /**
  * @brief Hash routine for inner hash and outer hash
  *
@@ -100,32 +110,41 @@ static uint8_t *get_pad(size_t blk_size, uint8_t brick)
  * @param msg_len The Message size
  * @param pad_brick the type of padding
  */
-static uint8_t *hash_routine(Algorithm alg, const uint8_t *K_1, const uint8_t *msg, size_t msg_len, uint8_t pad_brick)
+static int hash_routine(Algorithm alg, const uint8_t *K_1, size_t key_len, const uint8_t *msg, size_t msg_len, uint8_t pad_brick, uint8_t *dgst)
 {
+    int ret_status = 0;
+
     size_t blk_size = Hashes[alg].blk_size;
 
     uint8_t *pad = get_pad(blk_size, pad_brick);
 
     if (!pad)
-        return NULL;
+        return -1;
 
-    uint8_t dgst = malloc(Hashes[alg].dgst_len);
+    uint8_t *value = malloc(blk_size + msg_len);
+    memset(value, 0, blk_size + msg_len);
 
-    if (!dgst)
+    if (!value)
     {
         free(pad);
-        return NULL;
+        return -1;
     }
 
-    if (Hashes[alg].hash_f(msg, msg_len, dgst))
+    /** Initialized to zeros */
+    memset(value, 0, blk_size + msg_len);
+    memcpy(value, K_1, key_len);
+
+    array_xor(pad, value, blk_size);
+    memcpy(value + blk_size, msg, msg_len);
+
+    if (Hashes[alg].hash_f(value, msg_len + blk_size, dgst))
     {
-        free(pad);
-        free(dgst);
-        return NULL;
+        ret_status = -1;
     }
 
     free(pad);
-    return dgst;
+    free(value);
+    return ret_status;
 }
 
 /**
@@ -135,17 +154,15 @@ static uint8_t *hash_routine(Algorithm alg, const uint8_t *K_1, const uint8_t *m
  * @param key The secret key
  * @param key_ken The length of key
  * @param msg The message
+ * @param dgst The output digest
  *
  * @return 0 if it's all ok, -1 if an error occurs
  *
  */
 int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t *msg, const size_t msg_len, uint8_t *dgst)
 {
-    hash_function hash_f = Hashes[alg].hash_f;
-    size_t blk_size = Hashes[alg].blk_size;
-    size_t dgst_len = Hashes[alg].dgst_len;
-
     uint8_t *K_1 = get_K_1(alg, key, key_len);
+    const size_t dgst_len = Hashes[alg].dgst_len;
 
     if (!K_1)
         return -1;
@@ -155,11 +172,16 @@ int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t 
      *
      * hash((K1 XOR ipad) || msg)
      */
-
-    uint8_t *inn_hash = hash_routine(alg, K_1, msg, msg_len, IPAD_BRICK);
-
-    if (!inn_hash)
+    uint8_t *inner_hash = malloc(dgst_len);
+    if (!inner_hash)
     {
+        free(K_1);
+        return -1;
+    }
+
+    if (hash_routine(alg, K_1, key_len, msg, msg_len, IPAD_BRICK, inner_hash))
+    {
+        free(inner_hash);
         free(K_1);
         return -1;
     }
@@ -169,18 +191,25 @@ int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t 
      *
      * hash((K1 XOR opad) || inner_hash)
      */
-    uint8_t *out_hash = hash_routine(alg, K_1, inn_hash, msg_len, OPAD_BRICK);
-
-    if (!out_hash)
+    uint8_t *outer_hash = malloc(dgst_len);
+    if (!outer_hash)
     {
+        free(inner_hash);
         free(K_1);
-        free(inn_hash);
         return -1;
     }
 
-    free(K_1);
-    free(inn_hash);
-    free(out_hash);
+    if (hash_routine(alg, K_1, key_len, inner_hash, dgst_len, OPAD_BRICK, outer_hash))
+    {
+        free(inner_hash);
+        free(outer_hash);
+        free(K_1);
+        return -1;
+    }
 
+    memcpy(dgst, outer_hash, dgst_len);
+    free(K_1);
+    free(inner_hash);
+    free(outer_hash);
     return 0;
 }
