@@ -91,6 +91,13 @@ static uint8_t *get_pad(size_t blk_size, uint8_t brick)
     return pad;
 }
 
+/**
+ * @brief Xor operations to uint8_t arrays
+ *
+ * @param src first operand
+ * @param dest second operand
+ * @param len the length of the array
+ */
 static void array_xor(uint8_t *src, uint8_t *dest, size_t len)
 {
     size_t i = 0;
@@ -109,13 +116,14 @@ static void array_xor(uint8_t *src, uint8_t *dest, size_t len)
  * @param msg The message
  * @param msg_len The Message size
  * @param pad_brick the type of padding
+ *
+ * @return 0 if everything is ok, -1 if an error occurs
  */
 static int hash_routine(Algorithm alg, const uint8_t *K_1, size_t key_len, const uint8_t *msg, size_t msg_len, uint8_t pad_brick, uint8_t *dgst)
 {
     int ret_status = 0;
 
     size_t blk_size = Hashes[alg].blk_size;
-
     uint8_t *pad = get_pad(blk_size, pad_brick);
 
     if (!pad)
@@ -163,6 +171,7 @@ int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t 
 {
     uint8_t *K_1 = get_K_1(alg, key, key_len);
     const size_t dgst_len = Hashes[alg].dgst_len;
+    int res_status = 0;
 
     if (!K_1)
         return -1;
@@ -192,6 +201,7 @@ int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t 
      * hash((K1 XOR opad) || inner_hash)
      */
     uint8_t *outer_hash = malloc(dgst_len);
+
     if (!outer_hash)
     {
         free(inner_hash);
@@ -199,17 +209,13 @@ int hmac(Algorithm alg, const uint8_t *key, const size_t key_len, const uint8_t 
         return -1;
     }
 
-    if (hash_routine(alg, K_1, key_len, inner_hash, dgst_len, OPAD_BRICK, outer_hash))
-    {
-        free(inner_hash);
-        free(outer_hash);
-        free(K_1);
-        return -1;
-    }
+    if (hash_routine(alg, K_1, key_len, inner_hash, dgst_len, OPAD_BRICK, outer_hash)) 
+        res_status = -1;
+    else
+        memcpy(dgst, outer_hash, dgst_len);
 
-    memcpy(dgst, outer_hash, dgst_len);
     free(K_1);
     free(inner_hash);
     free(outer_hash);
-    return 0;
+    return res_status;
 }
